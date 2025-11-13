@@ -1,40 +1,147 @@
+/* ---------------- Global Styles ---------------- */
 body {
-  font-family: Arial, sans-serif;
-  background-color: #f8f9fa;
+  font-family: 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+  background: #f4f7fa;
   color: #333;
-  margin: 20px;
+  margin: 0;
+  padding: 0;
+}
+
+h1, h2 {
+  text-align: center;
+  color: #2c3e50;
 }
 
 h1 {
-  text-align: center;
-  color: #0078d7;
+  margin-top: 20px;
+  font-size: 2.5em;
 }
 
+h2 {
+  margin: 40px 0 20px;
+  font-size: 1.8em;
+}
+
+/* ---------------- Summary Chart ---------------- */
 #summary {
-  width: 80%;
-  margin: auto;
+  max-width: 900px;
+  margin: 20px auto;
+  background: #fff;
+  padding: 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.1);
 }
 
+/* ---------------- Graph ---------------- */
 #graphContainer {
+  max-width: 900px;
+  margin: 40px auto;
+  background: #fff;
+  padding: 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+}
+
+/* ---------------- Nodes & Links ---------------- */
+.node {
+  cursor: pointer;
+  stroke: #fff;
+  stroke-width: 2px;
+  transition: all 0.3s ease;
+}
+
+.node:hover {
+  fill: #ff6f61;
+  r: 20px;
+}
+
+.link {
+  stroke-opacity: 0.7;
+}
+
+/* ---------------- Tooltip ---------------- */
+.tooltip {
+  position: absolute;
+  text-align: left;
+  padding: 10px 15px;
+  font-size: 14px;
+  background: rgba(0,0,0,0.75);
+  color: #fff;
+  border-radius: 6px;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+
+/* ---------------- Clone Table ---------------- */
+#cloneTableContainer {
+  max-width: 900px;
+  margin: 40px auto;
+  background: #fff;
+  padding: 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+}
+
+#cloneTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+#cloneTable th, #cloneTable td {
+  border: 1px solid #ddd;
+  padding: 12px 15px;
+}
+
+#cloneTable th {
+  background-color: #4caf50;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+#cloneTable tr:nth-child(even) {
+  background-color: #f9f9f9;
+}
+
+#cloneTable tr:hover {
+  background-color: #e0f7fa;
+  cursor: pointer;
+  transform: scale(1.01);
+  transition: all 0.2s ease-in-out;
+}
+
+/* ---------------- Responsive ---------------- */
+@media (max-width: 960px) {
+  #graphContainer, #summary, #cloneTableContainer {
+    max-width: 95%;
+    margin: 20px auto;
+  }
+  svg {
+    width: 100% !important;
+    height: 400px !important;
+  }
+}
+
+/* ---------------- Buttons (optional: filter/search) ---------------- */
+.button-group {
   text-align: center;
-  margin-top: 40px;
+  margin-bottom: 20px;
 }
 
-#cloneList {
-  margin-top: 40px;
-  width: 80%;
-  margin-left: auto;
-  margin-right: auto;
+.button-group button {
+  padding: 10px 20px;
+  margin: 0 5px;
+  border: none;
+  border-radius: 6px;
+  background-color: #2196f3;
+  color: #fff;
+  font-size: 0.95em;
+  cursor: pointer;
+  transition: all 0.3s ease;
 }
 
-.cloneGroup {
-  background: white;
-  border-radius: 10px;
-  box-shadow: 0 0 10px rgba(0,0,0,0.1);
-  padding: 15px;
-  margin-bottom: 10px;
-}
-
-.cloneGroup h3 {
-  color: #0078d7;
+.button-group button:hover {
+  background-color: #1976d2;
+  transform: translateY(-2px);
 }

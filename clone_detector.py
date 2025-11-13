@@ -236,7 +236,7 @@ class CodeBERTEmbedder:
             self.tokenizer = RobertaTokenizer.from_pretrained(model_name)
             self.model = RobertaModel.from_pretrained(model_name)
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            self.model.to(self.device).eval()
+            self.model.to(self.device).eval() # type: ignore
             self.available=True
         except Exception as e:
             print("Warning: CodeBERT load failed:", e)
@@ -245,7 +245,7 @@ class CodeBERTEmbedder:
     def embed_batch(self,texts: List[str]):
         if not self.available: raise RuntimeError("Embedder not available")
         vecs=[]
-        with torch.no_grad():
+        with torch.no_grad():  # type: ignore
             for t in texts:
                 inputs=self.tokenizer(t,return_tensors="pt",truncation=True,max_length=512).to(self.device)
                 out=self.model(**inputs).last_hidden_state.mean(dim=1).cpu().squeeze(0)
