@@ -21,12 +21,14 @@ except Exception:
 # -----------------------
 # Config / thresholds
 # -----------------------
-MIN_FUNC_LINES = 2
+MIN_FUNC_LINES = 8
+MIN_TOKENS_FOR_EMBED = 8
 TYPE1_THRESH = 0.9999
 TYPE2_THRESH = 0.90
 TYPE3_THRESH = 0.75
-TYPE4_THRESH = 0.85
-
+TYPE4_THRESH = 0.99
+CLOSE_DELTA = 0.10    
+MIN_STRUCT_FOR_EMBED = 0.60
 # -----------------------
 # Helpers
 # -----------------------
@@ -46,12 +48,14 @@ def seq_similarity(a: str, b: str) -> float:
 def cosine_sim_vec(a, b) -> float:
     try:
         import numpy as np
-        a_np = np.asarray(a)
-        b_np = np.asarray(b)
+        if a is None or b is None: return 0.0
+        a_np = np.asarray(a, dtype=float)
+        b_np = np.asarray(b, dtype=float)
         denom = (np.linalg.norm(a_np) * np.linalg.norm(b_np))
         return float(a_np.dot(b_np)/denom) if denom != 0 else 0.0
     except Exception:
         return 0.0
+
 
 # -----------------------
 # Strip comments & whitespace (Type-1)
@@ -77,6 +81,37 @@ def strip_comments_whitespace_exact(code: str, ext: str = ".py") -> str:
     return "".join(s.split())
 
 # -----------------------
+# Helper: remove function name from signature (for Type-1 comparisons)
+# -----------------------
+def remove_signature_name(code: str, ext: str, func_name: str) -> str:
+    """
+    Replace the function name in the top-level signature with a placeholder
+    so that exact (Type-1) matching ignores only the function name.
+    Works for simple Python and C/Java signatures.
+    """
+    if not func_name:
+        return code
+
+    try:
+        if ext == ".py":
+            # handle async def and regular def, keep params but replace name
+            # also handle possible leading decorators by searching for the first 'def'
+            def_pattern = re.compile(r'(^\s*(?:@.*\n\s*)*(?:async\s+)?def\s+)' + re.escape(func_name) + r'(\s*\()', re.MULTILINE)
+            code, n = def_pattern.subn(r'\1FUNCNAME\2', code, count=1)
+            return code
+        else:
+            # C/Java-like: replace the first occurrence of `name(` in a function signature
+            # attempt to match a return-type + name + '(' pattern
+            sig_pattern = re.compile(r'(\b[\w\[\]<>]+\s+)+(' + re.escape(func_name) + r')\s*\(', re.MULTILINE)
+            code, n = sig_pattern.subn(lambda m: m.group(0).replace(func_name, "FUNCNAME", 1), code, count=1)
+            # fallback: if not matched, do a simple replace of 'name(' to 'FUNCNAME(' for first occurrence
+            if n == 0:
+                code = re.sub(re.escape(func_name) + r'\s*\(', 'FUNCNAME(', code, count=1)
+            return code
+    except Exception:
+        return code
+
+# -----------------------
 # Identifier normalization (Type-2)
 # -----------------------
 def normalize_python_identifiers(code: str) -> str:
@@ -89,10 +124,25 @@ def normalize_python_identifiers(code: str) -> str:
     counter = 0
 
     class Renamer(ast.NodeTransformer):
+        def visit_FunctionDef(self, node: ast.FunctionDef):
+            nonlocal counter
+            # normalize function name
+            if node.name not in {"True", "False", "None"}:
+                if node.name not in mapping:
+                    mapping[node.name] = f"FUNC{counter}"
+                    counter += 1
+                node.name = mapping[node.name]
+            # rename args & body
+            self.generic_visit(node)
+            return node
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef):
+            return self.visit_FunctionDef(node)  # handle async defs too
+
         def visit_Name(self, node):
             nonlocal counter
             if isinstance(node.ctx, (ast.Store, ast.Load, ast.Del)):
-                if node.id not in {"True","False","None"}:
+                if node.id not in {"True", "False", "None"}:
                     if node.id not in mapping:
                         mapping[node.id] = f"VAR{counter}"
                         counter += 1
@@ -137,24 +187,36 @@ CONTROL_KEYWORDS = {'if','else','for','while','do','switch','case','return','bre
 OPERATORS = {'+','-','*','/','%','=','==','!=','<','>','<=','>=','&&','||'}
 
 def structural_signature_agnostic(code: str) -> str:
+    """
+    Compact structural token sequence:
+    - string literals -> STR
+    - numbers -> NUM
+    - all identifier names -> VAR   (single token)
+    - control keywords and operators preserved
+    """
     code = re.sub(r'"(?:\\.|[^"\\])*"', 'STR', code)
     code = re.sub(r"'(?:\\.|[^'\\])*'", 'STR', code)
-    code = re.sub(r'\b\d+(\.\d+)?\b','NUM',code)
-    tokens = re.findall(r'\b\w+\b|==|!=|<=|>=|&&|\|\||[+\-*/%<>=;{}()]', code)
-    var_map = {}
-    var_counter = 0
+    code = re.sub(r'\b\d+(\.\d+)?\b', 'NUM', code)
+
+    # include common punctuation in tokens
+    tokens = re.findall(r'\b\w+\b|==|!=|<=|>=|&&|\|\||[+\-*/%<>=;{}(),:\[\]]', code)
+
     normalized_tokens = []
     for tok in tokens:
-        if tok in CONTROL_KEYWORDS or tok in OPERATORS or tok in {'(',')','{','}',';'}:
+        if tok in CONTROL_KEYWORDS or tok in OPERATORS or tok in {'(',')','{','}',';',',','[',']',':'}:
             normalized_tokens.append(tok)
-        elif re.fullmatch(r'\w+',tok):
-            if tok not in var_map:
-                var_map[tok] = f"VAR{var_counter}"
-                var_counter += 1
-            normalized_tokens.append(var_map[tok])
+        elif re.fullmatch(r'\w+', tok):
+            # map every identifier-like token to a single VAR token
+            normalized_tokens.append("VAR")
         else:
             normalized_tokens.append(tok)
     return ' '.join(normalized_tokens)
+
+def token_seq_similarity(a: str, b: str) -> float:
+    a_tokens = a.split()
+    b_tokens = b.split()
+    return SequenceMatcher(None, a_tokens, b_tokens).ratio() if a_tokens and b_tokens else 0.0
+
 
 # -----------------------
 # Function container
@@ -266,8 +328,22 @@ def detect_clones_hierarchical(functions: List[Function], min_lines:int=MIN_FUNC
     struct_sig = [structural_signature_agnostic(f.code) for f in functions]
     embed_vecs={}
     if embedder and embedder.available:
-        vecs = embedder.embed_batch([f.code for f in functions])
-        embed_vecs = {i:v for i,v in enumerate(vecs)}
+        texts_to_embed = []
+        for f in functions:
+            sig = structural_signature_agnostic(f.code)
+            # require a minimum number of structural tokens to embed
+            if len(sig.split()) < MIN_TOKENS_FOR_EMBED:
+                texts_to_embed.append("")   # keep placeholder to maintain indexing
+            else:
+                texts_to_embed.append(sig)
+        vecs = embedder.embed_batch(texts_to_embed)
+        # keep only valid (non-empty) embeddings, but preserve mapping from index->vec
+        embed_vecs = {}
+        for i, txt in enumerate(texts_to_embed):
+            if txt.strip() and vecs[i] is not None:
+                embed_vecs[i] = vecs[i]
+
+
 
     def mark_pair(i,j,ctype,score,metrics):
         matched.add(frozenset({i,j}))
@@ -291,9 +367,12 @@ def detect_clones_hierarchical(functions: List[Function], min_lines:int=MIN_FUNC
             if any({i,j} <= pair for pair in matched): continue
 
             # Type-1
-            # inside nested loop
-            code1_stripped = strip_comments_whitespace_exact(f1.code, f1.ext)
-            code2_stripped = strip_comments_whitespace_exact(f2.code, f2.ext)
+            # Remove function name from signature before doing exact stripped comparison,
+            # so identical names don't create false positives.
+            code1_for_t1 = remove_signature_name(f1.code, f1.ext, f1.name)
+            code2_for_t1 = remove_signature_name(f2.code, f2.ext, f2.name)
+            code1_stripped = strip_comments_whitespace_exact(code1_for_t1, f1.ext)
+            code2_stripped = strip_comments_whitespace_exact(code2_for_t1, f2.ext)
             t1 = seq_similarity(code1_stripped, code2_stripped)
             if t1 >= TYPE1_THRESH:
                 mark_pair(i, j, "Type-1", t1, {"type1": t1})
@@ -301,32 +380,53 @@ def detect_clones_hierarchical(functions: List[Function], min_lines:int=MIN_FUNC
                     print(f"[PAIR] {i}-{j} -- Classified as Type-1 (exact).")
                 continue
 
-
-
-
-
-
             # Type-2
-            t2 = seq_similarity(normalized[i],normalized[j])
-            if t2>=TYPE2_THRESH:
-                mark_pair(i,j,"Type-2",t2,{"type2":t2})
-                if verbose: print(f"[PAIR] {i}-{j} -- Classified as Type-2.")
+            # New --- strict Type-2 (only identifier renames allowed)
+            if normalized[i] == normalized[j]:
+                # perfect match after identifier normalization -> strict Type-2
+                mark_pair(i, j, "Type-2", 1.0, {"type2": 1.0})
+                if verbose: print(f"[PAIR] {i}-{j} -- Classified as Type-2 (strict).")
                 continue
 
-            # Type-3
-            t3 = seq_similarity(struct_sig[i],struct_sig[j])
-            if t3>=TYPE3_THRESH:
-                mark_pair(i,j,"Type-3",t3,{"type3":t3})
+
+            # Type-3 (token-level on structural signature)
+            t3 = token_seq_similarity(struct_sig[i], struct_sig[j])
+            if t3 >= TYPE3_THRESH:
+                mark_pair(i, j, "Type-3", t3, {"type3": t3})
                 if verbose: print(f"[PAIR] {i}-{j} -- Classified as Type-3.")
                 continue
 
-            # Type-4
+                        # Type-4 (embeddings), with strong gating + diagnostics
             if i in embed_vecs and j in embed_vecs:
-                t4 = cosine_sim_vec(embed_vecs[i],embed_vecs[j])
-                if t4>=TYPE4_THRESH:
-                    mark_pair(i,j,"Type-4",t4,{"type4":t4})
-                    if verbose: print(f"[PAIR] {i}-{j} -- Classified as Type-4.")
-                    continue
+                # skip embeddings for tiny structural signatures
+                sig_i_len = len(struct_sig[i].split())
+                sig_j_len = len(struct_sig[j].split())
+                if sig_i_len < MIN_TOKENS_FOR_EMBED or sig_j_len < MIN_TOKENS_FOR_EMBED:
+                    if verbose:
+                        print(f"[SKIP-EMBED-SIZE] Pair {i}-{j} ({f1.name} vs {f2.name}) sig_lens=({sig_i_len},{sig_j_len}) < MIN_TOKENS_FOR_EMBED={MIN_TOKENS_FOR_EMBED}")
+                else:
+                    # require minimal structural similarity before embedding counts
+                    if t3 < MIN_STRUCT_FOR_EMBED:
+                        if verbose:
+                            t4_tmp = cosine_sim_vec(embed_vecs[i], embed_vecs[j])
+                            print(f"[SKIP-EMBED-STRUCT] Pair {i}-{j} ({f1.name} vs {f2.name}) -> t3={t3:.4f} < MIN_STRUCT_FOR_EMBED={MIN_STRUCT_FOR_EMBED}, t4={t4_tmp:.4f}")
+                    else:
+                        t4 = cosine_sim_vec(embed_vecs[i], embed_vecs[j])
+                        if verbose:
+                            print(f"[EMBED-CONSIDER] Pair {i}-{j} ({f1.name} vs {f2.name}) -> t1={t1:.4f}, t2={seq_similarity(normalized[i],normalized[j]):.4f}, t3={t3:.4f}, t4={t4:.4f}")
+                        if t4 >= TYPE4_THRESH:
+                            if t3 + CLOSE_DELTA >= t4:
+                                mark_pair(i, j, "Type-3", t3, {"type3": t3, "type4": t4})
+                                if verbose: print(f"[PAIR] {i}-{j} -- Classified as Type-3 (preferred over Type-4).")
+                                continue
+                            else:
+                                mark_pair(i, j, "Type-4", t4, {"type4": t4})
+                                if verbose: print(f"[PAIR] {i}-{j} -- Classified as Type-4 (embed high).")
+                                continue
+
+
+
+
 
     return results
 
